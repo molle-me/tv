@@ -1,0 +1,23 @@
+#EXTM3U
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="General",Albswiss Tv
+https://livetv.albswiss.com/Albswiss/live/playlist.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="General",Albuk
+https://albuk.albuk.co:8443/albuk/albuk.stream/playlist.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="Music",Bulevard Tv
+https://bulevardtv.online/bulevardtv/index.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="News",News 24
+https://tv.balkanweb.com/news24/livestream/playlist.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="Sports",Partizani Tv
+https://vs.sednastream.com:1936/partizanitv/partizanitv/playlist.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="General",Shqiponja Tv
+https://shiko.shqiponja-tv.com:3941/hybrid/play.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Albania" tvg-language="Albanian" group-title="News",Tva News
+https://live.tvanews.com/live/tvanews/playlist.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Kosovo" tvg-language="Albanian" group-title="General",ATV
+https://gjirafa-video-live.gjirafa.net/gjvideo-live/0nj-g63-92x-few/index.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Kosovo" tvg-language="Albanian" group-title="Religious",Rtv Ahireti
+https://tv.rtvahireti.com/Ahierti/live/playlist.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Kosovo" tvg-language="Albanian" group-title="Religious",Rtv Arkiva Islame
+https://arkivaislame.serverprivat.com:3867/hybrid/play.m3u8
+#EXTINF:-1 tvg-region="Europe" tvg-country="Kosovo" tvg-language="Albanian" group-title="News",Tv News
+https://gjirafa-video-live.gjirafa.net/gjvideo-live-n1/js0-h8f-ifx-29f/index.m3u8
