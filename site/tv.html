@@ -128,6 +128,7 @@ video{width:100%;height:100%;background:#000;display:block}
 .act:hover{border-color:var(--bone)}.act:active{transform:scale(.95)}
 .act.on{background:var(--bone);color:var(--ink);border-color:var(--bone)}
 .acts .gap{width:1px;align-self:stretch;background:var(--line2);margin:0 .35rem}
+.acts select{width:auto;padding:.45rem .5rem;font-size:.8rem;border-radius:2px}
 .tog{display:inline-flex;align-items:center;gap:.55rem;padding:.5rem .3rem;font-size:.82rem;color:var(--ash)}
 .tog i{width:26px;height:14px;border:1px solid var(--line2);position:relative;flex:none;transition:border-color .2s}
 .tog i::after{content:"";position:absolute;top:2px;left:2px;width:8px;height:8px;background:var(--ash);transition:transform .2s,background .2s}
@@ -143,7 +144,12 @@ video{width:100%;height:100%;background:#000;display:block}
 .own dt{color:var(--bone);font-weight:500;margin-top:.7rem}.own dt:first-child{margin-top:0}
 .own dd{color:var(--ash);margin:0}
 .own [hidden]{display:none}
-@media(max-width:900px){.own{grid-template-columns:1fr}}
+.how{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:1.2rem}
+.how h3{grid-column:1/-1;margin:0}
+.how p{margin:0}
+.how b{color:var(--bone);font-weight:500}
+.how a{color:var(--bone);text-decoration:underline;text-underline-offset:3px}
+@media(max-width:900px){.own,.how{grid-template-columns:1fr}}
 .ownd{border-top:1px solid var(--line);padding:.7rem .8rem}
 .ownd summary{cursor:pointer;font-size:.86rem;color:var(--ash);min-height:32px;display:flex;align-items:center}
 .ownd .own{margin-top:.6rem;padding:0;border:0}
@@ -223,6 +229,7 @@ video{width:100%;height:100%;background:#000;display:block}
         <button class="act" id="b-rand" title="Random channel (R)">⤮<span>Surprise me</span></button>
         <span class="gap" aria-hidden="true"></span>
         <button class="act" id="b-pip" title="Picture in picture">▣<span>Mini</span></button>
+        <select id="b-q" aria-label="Picture quality" title="Picture quality" hidden></select>
         <button class="act" id="b-share" title="Copy link to this channel">⧉<span>Share</span></button>
         <button class="act" id="b-list" title="Get the whole channel list for your own player">↓<span>Get the list</span></button>
         <button class="tog on" id="b-skip" role="switch" aria-checked="true" title="Jump to the next channel when one is offline"><i aria-hidden="true"></i>Auto-skip offline</button>
@@ -238,7 +245,7 @@ video{width:100%;height:100%;background:#000;display:block}
           <h3>More channels in your own player</h3>
           <p>A web page can only show streams sent over https, so this page carries the ones that are. A player app has no such limit. Give it one of these links and it loads the list itself, and keeps it fresh.</p>
           <div class="pl" id="pl-kodi" hidden><span><b>Kodi</b>everything, with the TV guide. Use it in PVR IPTV Simple Client.</span><span class="bt"><button class="act" data-copy="https://raw.githubusercontent.com/molle-me/tv/main/playlist-kodi.m3u8">⧉<span>Copy link</span></button></span></div>
-          <div class="pl"><span><b>Everything</b>more than 11,000 channels, for apps. The ones this page cannot play are under “App only”.</span><span class="bt"><button class="act" data-dl="https://raw.githubusercontent.com/molle-me/tv/main/playlist-all.m3u8" data-fn="molle-tv-all.m3u8">↓<span>Download file</span></button><button class="act" data-copy="https://raw.githubusercontent.com/molle-me/tv/main/playlist-all.m3u8">⧉<span>Copy link</span></button></span></div>
+          <div class="pl"><span><b>Everything</b>more than 15,000 channels, for apps. The ones this page cannot play are under “App only”.</span><span class="bt"><button class="act" data-dl="https://raw.githubusercontent.com/molle-me/tv/main/playlist-all.m3u8" data-fn="molle-tv-all.m3u8">↓<span>Download file</span></button><button class="act" data-copy="https://raw.githubusercontent.com/molle-me/tv/main/playlist-all.m3u8">⧉<span>Copy link</span></button></span></div>
           <div class="pl"><span><b>Tested</b>the channels on this page</span><span class="bt"><button class="act" data-dl="https://raw.githubusercontent.com/molle-me/tv/main/playlist.m3u8" data-fn="molle-tv.m3u8">↓<span>Download file</span></button><button class="act" data-copy="https://raw.githubusercontent.com/molle-me/tv/main/playlist.m3u8">⧉<span>Copy link</span></button></span></div>
         </div>
         <dl>
@@ -249,13 +256,19 @@ video{width:100%;height:100%;background:#000;display:block}
           <dt>Phone</dt><dd>VLC for Android or iPhone: Network, Open Network Stream.</dd>
         </dl>
       </div>
-      <p class="help"><kbd>/</kbd> search · <kbd>↑</kbd><kbd>↓</kbd> browse · <kbd>Enter</kbd> play · <kbd>N</kbd>/<kbd>P</kbd> next/previous · <kbd>F</kbd> save · <kbd>R</kbd> random. The list is rebuilt every 12 hours and only keeps streams that answered. Channels come from public sources; MOLL∆ hosts none of them.</p>
+      <div class="own how">
+        <h3>How the list is made</h3>
+        <p><b>Tested twice a day.</b> Every twelve hours a robot gathers the public channel lists, asks every stream whether it answers, and keeps the ones a web page can actually play. A channel that stops answering is gone by the next round.</p>
+        <p><b>Region-locked is not broken.</b> The test runs in the United States. A channel that only refuses that machine stays in the list, marked “may be region-locked”: DR1 and DR2 refuse it and play fine from Denmark.</p>
+        <p><b>Out in the open.</b> The lists come from iptv-org, Free-TV and ten other public sources, and the whole robot is <a href="https://github.com/molle-me/tv" rel="noopener">on GitHub</a>. MOLL∆ hosts no video and passes on no paid channel.</p>
+      </div>
+      <p class="help"><kbd>/</kbd> search · <kbd>↑</kbd><kbd>↓</kbd> browse · <kbd>Enter</kbd> play · <kbd>N</kbd>/<kbd>P</kbd> next/previous · <kbd>F</kbd> save · <kbd>R</kbd> random · <kbd>M</kbd> sound on/off. The list is rebuilt every 12 hours and only keeps streams that answered<span id="fresh"></span>. Channels come from public sources; MOLL∆ hosts none of them.</p>
     </div>
   </main>
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js" integrity="sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg" crossorigin="anonymous"></script>
 <script>
 'use strict';
 const PLAYLIST = 'https://raw.githubusercontent.com/molle-me/tv/main/playlist.m3u8';
@@ -265,6 +278,7 @@ const store = {
   get(k, d){ try{ const v = localStorage.getItem('molle.tv.' + k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('molle.tv.' + k, JSON.stringify(v)); }catch(e){} }
 };
+const REGIONS = ['Europe','Americas','Asia','Africa','Oceania'];
 const GENRE_ORDER = ['News','Music','Movies & Series','Documentary','Entertainment','Kids & Family','Sports','Lifestyle','General','Religious'];
 const QUICK = [['News','genre','News'],['Music','genre','Music'],['Film & series','genre','Movies & Series'],['Documentary','genre','Documentary'],['Kids','genre','Kids & Family'],['Sports','genre','Sports'],
                ['Denmark','country','Denmark'],['France','country','France'],['Nigeria','country','Nigeria'],['Philippines','country','Philippines'],['United Kingdom','country','United Kingdom'],['United States','country','United States']];
@@ -299,14 +313,19 @@ function parse(text, all){
     const geo = at(s,'tvg-geo') === 'restricted' || /\[geo-?blocked\]/i.test(raw);
     const name = raw.replace(/\s*\(\d{3,4}p\)/, '').replace(/\s*\[[^\]]*\]/g, '').trim() || 'Untitled';
     const c = at(s,'tvg-country'), l = at(s,'tvg-language'), g = at(s,'group-title') || 'General';
-    out.push({id:all ? 'x:' + u : at(s,'tvg-id') || u, x:!!all, n:name, u, c, l, g, q, geo, logo:at(s,'tvg-logo'), k:(name + ' ' + c + ' ' + l + ' ' + g).toLowerCase()});
+    out.push({id:all ? 'x:' + u : at(s,'tvg-id') || u, tid:at(s,'tvg-id'), x:!!all, n:name, u, c, r:at(s,'tvg-region'), l, g, q, geo, logo:at(s,'tvg-logo'), k:(name + ' ' + c + ' ' + l + ' ' + g).toLowerCase()});
   }
   return out.sort((a, b) => a.n.localeCompare(b.n, 'en', {sensitivity:'base', numeric:true}));
 }
 function tally(key){ const m = new Map(); for(const c of CH){ for(const v of String(c[key]).split(';')){ const t = v.trim(); if(t) m.set(t, (m.get(t) || 0) + 1); } } return m; }
-function fill(sel, map, all){
+function fill(sel, map, all, groups){
   const names = [...map.keys()].sort((a, b) => a.localeCompare(b));
-  sel.innerHTML = '<option value="">' + all + '</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + ' (' + map.get(n) + ')</option>').join('');
+  const opt = n => '<option value="' + esc(n) + '">' + esc(n) + ' (' + map.get(n) + ')</option>';
+  if(!groups){ sel.innerHTML = '<option value="">' + all + '</option>' + names.map(opt).join(''); return; }
+  /* two hundred countries read better under their continent */
+  const by = new Map(REGIONS.map(r => [r, []]));
+  for(const n of names){ const r = groups.get(n) || 'Elsewhere'; if(!by.has(r)) by.set(r, []); by.get(r).push(n); }
+  sel.innerHTML = '<option value="">' + all + '</option>' + [...by].filter(([, ns]) => ns.length).map(([r, ns]) => '<optgroup label="' + esc(r) + '">' + ns.map(opt).join('') + '</optgroup>').join('');
 }
 function apply(keep, quiet){
   const q = st.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -340,7 +359,16 @@ $('#list').addEventListener('scroll', () => { const l = $('#list'); if(l.scrollT
 addEventListener('scroll', () => { if(innerHeight + scrollY > document.body.scrollHeight - 800) more(); });
 
 function over(html){ const o = $('#over'); if(html === null){ o.hidden = true; setSnow(false); return; } o.hidden = false; setSnow(true); document.querySelector('.screen').classList.remove('lit'); o.innerHTML = '<div>' + html + '</div>'; }
-function stop(){ clearTimeout(timer); if(hls){ hls.destroy(); hls = null; } const v = $('#v'); v.pause(); v.removeAttribute('src'); v.load(); }
+function stop(){ clearTimeout(timer); if(hls){ hls.destroy(); hls = null; } $('#b-q').hidden = true; const v = $('#v'); v.pause(); v.removeAttribute('src'); v.load(); }
+/* a choice of picture only when the channel offers one */
+function qualities(levels){
+  const q = $('#b-q'), seen = new Set();
+  const opts = levels.map((l, i) => [i, l.height ? l.height + 'p' : Math.round(l.bitrate / 1000) + ' kb/s']).filter(([, t]) => !seen.has(t) && seen.add(t)).reverse();
+  if(opts.length < 2){ q.hidden = true; return; }
+  q.innerHTML = '<option value="-1">Auto</option>' + opts.map(([i, t]) => '<option value="' + i + '">' + t + '</option>').join('');
+  q.hidden = false;
+}
+$('#b-q').onchange = e => { if(hls) hls.currentLevel = +e.target.value; };
 function failed(c, why){
   if(!cur || cur.id !== c.id) return;
   dead.add(c.id); stop();
@@ -378,7 +406,7 @@ function play(c, quiet){
   if(window.Hls && Hls.isSupported()){
     hls = new Hls({enableWorker:true, lowLatencyMode:false, manifestLoadingTimeOut:9000, manifestLoadingMaxRetry:1, levelLoadingMaxRetry:2, fragLoadingMaxRetry:3});
     let fixes = 0;
-    hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }));
+    hls.on(Hls.Events.MANIFEST_PARSED, (e, d) => { qualities(d.levels || []); v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); });
     hls.on(Hls.Events.ERROR, (e, d) => {
       if(!d.fatal) return;
       if(d.type === Hls.ErrorTypes.MEDIA_ERROR && fixes++ < 2){ hls.recoverMediaError(); return; }
@@ -419,7 +447,9 @@ $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip')
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; tab = b.dataset.tab;
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); apply();
   if(tab === 'ext' && !EXT) fetch(ALL).then(r => { if(!r.ok) throw new Error(r.status); return r.text(); }).then(t => {
-    const have = new Set(CH.map(c => c.u)); EXT = parse(t, true).filter(c => !have.has(c.u));
+    /* the tested list may carry a stream under its own address and the full list under the jump in front of it, so the id counts too */
+    const have = new Set(CH.map(c => c.u)), ids = new Set(CH.map(c => c.tid).filter(Boolean));
+    EXT = parse(t, true).filter(c => !have.has(c.u) && !(c.tid && ids.has(c.tid)));
     $('#n-ext').textContent = EXT.length.toLocaleString('en'); if(tab === 'ext') apply();
   }).catch(() => { $('#list').innerHTML = '<div class="empty">The full list could not be loaded. Try again in a moment.</div>'; }); });
 $('#over').addEventListener('click', async e => { const b = e.target.closest('[data-xcopy]'); if(!b) return; try{ await navigator.clipboard.writeText(b.dataset.xcopy); toast('Stream link copied'); }catch(err){ toast(b.dataset.xcopy); } });
@@ -439,6 +469,14 @@ $('#b-share').onclick = async () => { if(!cur) return; try{ await navigator.clip
 const showSkip = () => { $('#b-skip').classList.toggle('on', skip); $('#b-skip').setAttribute('aria-checked', skip); };
 showSkip();
 $('#b-skip').onclick = () => { skip = !skip; store.set('skip', skip); showSkip(); };
+/* headphone buttons, keyboards with media keys and the lock screen zap through the list */
+if('mediaSession' in navigator){ try{ navigator.mediaSession.setActionHandler('nexttrack', () => go(1)); navigator.mediaSession.setActionHandler('previoustrack', () => go(-1)); }catch(e){} }
+/* when the robot last rebuilt the list, from the commit that published it */
+fetch('https://api.github.com/repos/molle-me/tv/commits?path=playlist.m3u8&per_page=1').then(r => r.ok ? r.json() : []).then(c => {
+  const t = c[0] && Date.parse(c[0].commit.committer.date); if(!t) return;
+  const h = Math.max(0, Math.round((Date.now() - t) / 36e5));
+  $('#fresh').textContent = ', last time ' + (h < 1 ? 'less than an hour ago' : h === 1 ? 'an hour ago' : h + ' hours ago');
+}).catch(() => {});
 /* the Kodi list is built by the same job as the others; offer it once it exists */
 fetch('https://raw.githubusercontent.com/molle-me/tv/main/playlist-kodi.m3u8', {method:'HEAD'})
   .then(r => { if(r.ok) ['#pl-kodi','#dt-kodi','#dd-kodi'].forEach(s => $(s).hidden = false); }).catch(() => {});
@@ -453,6 +491,7 @@ document.addEventListener('keydown', e => {
   else if(k === 'p' || e.key === 'ArrowUp'){ e.preventDefault(); go(-1); }
   else if(k === 'f'){ cur && toggleFav(cur.id); }
   else if(k === 'r'){ $('#b-rand').click(); }
+  else if(k === 'm'){ const v = $('#v'); v.muted = !v.muted; toast(v.muted ? 'Sound off' : 'Sound on'); }
 });
 
 fetch(PLAYLIST).then(r => { if(!r.ok) throw new Error(r.status); return r.text(); }).then(text => {
@@ -460,7 +499,8 @@ fetch(PLAYLIST).then(r => { if(!r.ok) throw new Error(r.status); return r.text()
   const genres = tally('g'), countries = tally('c'), langs = tally('l');
   const glist = GENRE_ORDER.filter(g => genres.has(g)).concat([...genres.keys()].filter(g => !GENRE_ORDER.includes(g)).sort());
   $('#chips').innerHTML = glist.map((g,i) => '<button class="chip" style="--g:' + genreColour(g, i, glist.length) + '" data-g="' + esc(g) + '">' + esc(g) + '</button>').join('');
-  fill($('#country'), countries, 'All countries (' + countries.size + ')'); fill($('#lang'), langs, 'All languages (' + langs.size + ')');
+  const where = new Map(); for(const c of CH){ if(c.r) for(const n of c.c.split(';')){ const t = n.trim(); if(t && !where.has(t)) where.set(t, c.r); } }
+  fill($('#country'), countries, 'All countries (' + countries.size + ')', where); fill($('#lang'), langs, 'All languages (' + langs.size + ')');
   $('#n-all').textContent = CH.length.toLocaleString('en');
   $('#quick').innerHTML = QUICK.filter(([, k, v]) => (k === 'genre' ? genres : countries).has(v)).map(([t, k, v], i) =>
     '<button class="card" style="--i:' + i + (k === 'genre' ? ';--g:' + gcol[v] : '') + '" data-k="' + k + '" data-v="' + esc(v) + '"><b>' + esc(t) + '</b><span>' + (k === 'genre' ? genres : countries).get(v).toLocaleString('en') + ' channels</span></button>').join('');
