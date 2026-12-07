@@ -13,3 +13,9 @@ __pycache__/
 .vscode/
 .idea/
 *.sublime-workspace
+
+# Local output of scripts/discover_sources.py
+sources-report.md
+
+# Claude Code session state
+.claude/
