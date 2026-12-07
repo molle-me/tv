@@ -11,7 +11,9 @@ picture. Two things stand in the way, and both are handled here:
   * the source playlists are barely categorised. A quarter of them arrive as
     "Undefined", and one source labels its groups by country instead. Nobody
     browses 3,000 uncategorised channels, so the category, country and region
-    are filled in from iptv-org's API by tvg-id rather than guessed.
+    are filled in from iptv-org's API by tvg-id rather than guessed. Only the
+    channels iptv-org has never heard of, which is every channel of the free
+    ad-supported services, get their genre from their own group and name.
 
 Three files come out:
 
@@ -31,10 +33,14 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urljoin
+from collections import Counter
+from urllib.parse import urljoin, urlparse
 
 import requests
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+FAST = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/"
 SOURCES = [
     ("iptv-org/index", "https://iptv-org.github.io/iptv/index.m3u"),
     ("Free-TV/IPTV", "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"),
@@ -42,6 +48,44 @@ SOURCES = [
     ("TDTChannels", "https://www.tdtchannels.com/lists/tv.m3u8"),        # 378 / 65 %, Spain
     ("M3UPT", "https://m3upt.com/iptv"),                                # 864 / 95 %, Portugal
     ("Nexonic", "https://nexonic-technologies.github.io/nexonic-iptv/playlists/all.m3u"),  # 705 / 90 %
+    # Sampled 2026-12-07 with the redirect check below, same measure. Samsung
+    # TV Plus plays in no browser (every stream sits behind a jump without
+    # CORS and carries a session), so it fills the app lists only.
+    ("Samsung TV Plus", FAST + "samsungtvplus_all.m3u"),                # 2,681 / 0 %, 11 countries
+    ("Roku Channel", FAST + "roku_all.m3u"),                            # 254 / 100 %, US
+    ("i.mjh.nz/au", "https://i.mjh.nz/au/all/raw-tv.m3u8"),             # 211 / 70 %, Australia
+    ("i.mjh.nz/nz", "https://i.mjh.nz/nz/raw-tv.m3u8"),                 # 35 / 68 %, New Zealand
+    ("german-tv-m3u", "https://raw.githubusercontent.com/josxha/german-tv-m3u/main/german-tv.m3u"),   # 30 / 43 %
+    ("OpenIPTVItaly", "https://raw.githubusercontent.com/xN1ckuz/OpenIPTVItaly/main/OpenIPTVItaly.m3u"),  # 83 / 50 %
+    # Kept in this repo: channels the lists above miss, chosen by hand. They
+    # carry their own attributes and face the same checks as everything else.
+    ("extra/albanian", "extra/albanian.m3u8"),
+]
+
+# Sources whose entries carry no id iptv-org knows, and no country either, so
+# nothing would place them. The whole source is one country's.
+SOURCE_COUNTRY = {"Roku Channel": "US", "i.mjh.nz/au": "AU", "i.mjh.nz/nz": "NZ",
+                  "german-tv-m3u": "DE", "OpenIPTVItaly": "IT"}
+
+# Sources that file every channel under its country ("United Kingdom"). That
+# group is the only place they say where a channel belongs.
+GROUP_IS_COUNTRY = {"Samsung TV Plus"}
+
+# For channels iptv-org doesn't know: the genre is read from the source's own
+# group and the channel's name. First match wins, so the narrow words come
+# before the broad ones.
+CATEGORY_WORDS = [
+    ("Adult", r"\bxxx\b"),
+    ("Entertainment", r"adult (?:swim|anim)"),   # cartoons, but not for kids
+    ("Kids & Family", r"\bkids?\b|famil|cartoon|anim(?:e|ation)|junior|baby|toon"),
+    ("News", r"news|nachricht|noticias|notizie|weather|politi|business"),
+    ("Sports", r"sport|football|soccer|golf|fight|racing|\bnfl\b|\bnba\b|\bufc\b|poker"),
+    ("Music", r"music|musik|m[uú]sica|hits|\bmtv\b"),
+    ("Religious", r"relig|faith|church|gospel|bible"),
+    ("Documentary", r"docu|science|nature|histor|animal|wild|planet|space|educat"),
+    ("Lifestyle", r"cook|food|lifestyle|travel|home|garden|fashion|\bauto|\bcars?\b"),
+    ("Movies & Series", r"movie|film|cine|kino|series|crime|drama|classic|western|horror|sci-fi|thriller"),
+    ("Entertainment", r"comed|entertain|reality|game|unterhaltung|talk|pop culture"),
 ]
 
 API = "https://iptv-org.github.io/api"
@@ -81,6 +125,13 @@ LIMIT = int(os.environ.get("VALIDATE_LIMIT", "0"))  # 0 = no limit; for local ru
 # a stream that could not be reached gets one more go this long after the
 # first pass — long enough for a CDN hiccup to pass, short enough not to matter
 RETRY_PAUSE = float(os.environ.get("VALIDATE_RETRY_PAUSE", "20"))
+# Refuse to publish a tested list that shrank below this share of the last
+# one. A runner whose network has a bad few minutes fails half the streams at
+# once, and that must not reach everyone who embeds the list. 0 turns it off.
+MIN_KEPT = float(os.environ.get("MIN_KEPT", "0.6"))
+
+PUBLISHED = "playlist.m3u8"
+STATS = Counter()   # numbers for the run summary, filled in as the build goes
 
 UA = "Mozilla/5.0 (compatible; molle-iptv/1.0; +https://github.com/molle-me/tv)"
 PROBE_ORIGIN = "https://molle-iptv.example"
@@ -113,6 +164,9 @@ def fetch(url, attempts=3, pause=10):
 
 
 def fetch_text(url):
+    if "://" not in url:    # a list kept in this repo
+        with open(os.path.join(ROOT, url), encoding="utf-8") as f:
+            return f.read()
     return fetch(url).text
 
 
@@ -187,6 +241,14 @@ def load_metadata():
 MAX_AREA_COUNTRIES = 4
 
 
+def guess_category(extinf):
+    """Our genre for a channel iptv-org doesn't know, from its group and name."""
+    group = (re.search(r'group-title="([^"]*)"', extinf) or [None, ""])[1]
+    text = f"{group} {extinf.rsplit(',', 1)[-1]}".casefold()
+    return next((cat for cat, words in CATEGORY_WORDS if re.search(words, text)),
+                FALLBACK_CATEGORY)
+
+
 def enrich(extinf, meta, lang, area, nsfw, countries, country_region):
     """Returns the #EXTINF line with our attributes filled in."""
     tvg_id = (re.search(r'tvg-id="([^"]*)"', extinf) or [None, ""])[1]
@@ -232,7 +294,7 @@ def enrich(extinf, meta, lang, area, nsfw, countries, country_region):
 
     # always restate the group: the sources disagree about what it means, and
     # one of them puts the country there
-    category = info.get("category", FALLBACK_CATEGORY)
+    category = info.get("category") or guess_category(extinf)
     if 'group-title="' in extinf:
         extinf = re.sub(r'group-title="[^"]*"', f'group-title="{category}"', extinf, count=1)
     else:
@@ -240,8 +302,28 @@ def enrich(extinf, meta, lang, area, nsfw, countries, country_region):
     return extinf
 
 
+def place(extinf, source, code_of):
+    """The #EXTINF line with the country its source vouches for, as a code.
+
+    enrich() expands a bare code into the country's name and continent, so
+    this is all a source without iptv-org ids needs to land somewhere.
+    """
+    # every rewrite anchors on "#EXTINF:-1"; a few entries carry a duration
+    extinf = re.sub(r"^#EXTINF:\s*-?\d+(?:\.\d+)?", "#EXTINF:-1", extinf.rstrip())
+    cc = SOURCE_COUNTRY.get(source, "")
+    if source in GROUP_IS_COUNTRY:
+        group = (re.search(r'group-title="([^"]*)"', extinf) or [None, ""])[1]
+        cc = code_of.get(group.casefold(), "")
+        # the group was a country, not a genre: keep it out of the genre guess
+        extinf = re.sub(r'group-title="[^"]*"', 'group-title=""', extinf, count=1)
+    if cc and 'tvg-country="' not in extinf:
+        extinf = extinf.replace("#EXTINF:-1", f'#EXTINF:-1 tvg-country="{cc}"', 1)
+    return extinf
+
+
 def merge(sources, meta, lang, area, nsfw, countries, country_region):
-    """Returns (entries, options): (#EXTINF, url) pairs, and url -> option lines.
+    """Returns (entries, options, per_country): (#EXTINF, url) pairs, url ->
+    option lines, and the ids dedupe() must keep apart by country.
 
     The url is not always the line after #EXTINF. iptv-org puts
     "#EXTVLCOPT:http-user-agent=…" between the two for channels whose server
@@ -250,12 +332,14 @@ def merge(sources, meta, lang, area, nsfw, countries, country_region):
     rather than dropped: VLC and Kodi send them as headers, and for those
     channels that is the difference between a picture and a refusal.
     """
-    entries, options, seen = [], {}, set()
+    entries, options, seen, per_country = [], {}, set(), set()
+    code_of = {n.casefold(): c for c, n in countries.items()}
     for name, url in sources:
         try:
             lines = fetch_text(url).split("\n")
         except Exception as e:
             print(f"WARNING: Failed to fetch {name}: {e}", file=sys.stderr)
+            STATS["sources failed"] += 1
             continue
         before = len(entries)
         for i, line in enumerate(lines):
@@ -270,17 +354,20 @@ def merge(sources, meta, lang, area, nsfw, countries, country_region):
             # "://" also turns away placeholders like "[NO PUBLIC STREAM]"
             if "://" not in url_line or url_line.startswith("#") or url_line in seen:
                 continue
-            entries.append((enrich(line, meta, lang, area, nsfw, countries, country_region),
-                            url_line))
+            entries.append((enrich(place(line, name, code_of), meta, lang, area, nsfw,
+                                   countries, country_region), url_line))
             if opts:
                 options[url_line] = opts
+            if name in GROUP_IS_COUNTRY:
+                per_country.add(tvg_id(line))
             seen.add(url_line)
         print(f"{name}: +{len(entries) - before} channels")
-    return entries, options
+    return entries, options, per_country
 
 
 def stream_status(url):
-    """"ok" | "restricted" | "dead", from where this build happens to run.
+    """("ok" | "restricted" | "dead", the address to publish), from where this
+    build happens to run.
 
     The distinction matters because the build runs on a GitHub runner in the
     United States while the audience is somewhere else entirely. DR1 and DR2
@@ -301,18 +388,32 @@ def stream_status(url):
     A fourth answer, "unreachable", means the request itself failed: timeout,
     reset, 5xx. That says more about the moment than about the stream, so
     validate() gives those a second chance before calling them dead.
+
+    The address to publish is usually the one listed. It differs when the
+    listed one only redirects, without CORS, to a stream that has it: see hop().
     """
     if not url.startswith("https://"):
-        return "dead"          # mixed content: nobody can play it in a browser
+        return "dead", url     # mixed content: nobody can play it in a browser
     try:
         verdict, final_url, body = hop(url)
+        publish = url
+        if verdict == "redirect":
+            # The listed address is a jump without CORS (jmp2.uk is the big
+            # one: it fronts every Samsung TV Plus and Roku channel). The
+            # browser stops at that jump; the stream behind it is fine. So
+            # publish the stream's own address, but only a plain one: an
+            # address with a query string usually carries a session or a
+            # token, and that would be stale long before the next build.
+            if urlparse(final_url).query:
+                return "dead", url
+            publish, verdict = final_url, "ok"
         if verdict != "ok":
-            return verdict
+            return verdict, url
         if not body.lstrip().startswith("#EXTM3U"):
-            return "dead"      # an error page, a DASH manifest, raw TS — hls.js plays none
+            return "dead", url     # an error page, a DASH manifest, raw TS — hls.js plays none
         children = next_hops(body)
         if not children:
-            return "ok"        # nothing listed in what we read; don't guess
+            return "ok", publish   # nothing listed in what we read; don't guess
         is_master = "#EXT-X-STREAM-INF" in body
         # hls.js moves to another variant when one won't load, so one that
         # works is enough; of the rest, the most forgiving answer stands
@@ -324,16 +425,24 @@ def stream_status(url):
                                              None if is_master else {"Range": "bytes=0-1023"})
             except requests.RequestException:
                 verdict = "unreachable"
+            if verdict == "redirect":
+                verdict = "dead"   # one level down there is no address to swap
             if verdict == "ok" and is_master and not child_body.lstrip().startswith("#EXTM3U"):
                 verdict = "dead"
             if verdict == "ok":
-                return "ok"
+                return "ok", publish
             verdicts.append(verdict)
-        return min(verdicts, key=("restricted", "unreachable", "dead").index)
+        return min(verdicts, key=("restricted", "unreachable", "dead").index), url
+    except requests.exceptions.SSLError:
+        return "dead", url         # a browser refuses a bad certificate just the same
     except requests.RequestException:
-        return "unreachable"
+        return "unreachable", url
     except Exception:
-        return "dead"
+        return "dead", url
+
+
+def cors_ok(resp):
+    return resp.headers.get("Access-Control-Allow-Origin") in ("*", PROBE_ORIGIN)
 
 
 def hop(url, extra_headers=None):
@@ -341,6 +450,11 @@ def hop(url, extra_headers=None):
 
     Returns (verdict, final url, start of the body). Network failures are
     left to raise, so stream_status() can tell them apart from refusals.
+
+    A browser runs the CORS check on every response, redirects included, so
+    a stream behind a jump that leaves the header off never loads, however
+    open the stream itself is. That case is "redirect": the stream works, the
+    address does not.
     """
     headers = {"User-Agent": UA, "Origin": PROBE_ORIGIN, **(extra_headers or {})}
     with requests.get(url, timeout=TIMEOUT, stream=True, headers=headers) as resp:
@@ -352,14 +466,15 @@ def hop(url, extra_headers=None):
             return "unreachable", resp.url, ""
         if resp.status_code not in (200, 206):    # 206: a ranged segment
             return "dead", resp.url, ""
-        if resp.headers.get("Access-Control-Allow-Origin") not in ("*", PROBE_ORIGIN):
+        if not cors_ok(resp):
             return "dead", resp.url, ""    # useless to every embedder, wherever they are
         if not resp.url.startswith("https://"):
             return "dead", resp.url, ""
         body = resp.raw.read(65536, decode_content=True).decode("utf-8", "replace")
         if body.lstrip().startswith("#EXTM3U") and "http://" in body:
             return "dead", resp.url, ""    # mixed content one level down
-        return "ok", resp.url, body
+        jump = any(not cors_ok(r) or not r.url.startswith("https://") for r in resp.history)
+        return ("redirect" if jump else "ok"), resp.url, body
 
 
 def next_hops(playlist):
@@ -389,22 +504,24 @@ def validate(entries):
         # One blip from a runner on the other side of the world should not cost
         # a channel twelve hours off the list. Only failures that might be
         # passing get the second go; a 404 is an answer, not a blip.
-        again = [i for i, status in enumerate(results) if status == "unreachable"]
+        again = [i for i, (status, _) in enumerate(results) if status == "unreachable"]
+        recovered = 0
         if again:
             print(f"Retrying {len(again)} unreachable streams in {RETRY_PAUSE:.0f}s…")
             time.sleep(RETRY_PAUSE)
-            for i, status in zip(again, pool.map(lambda i: stream_status(targets[i][1]), again)):
-                results[i] = status
-            recovered = sum(results[i] != "unreachable" for i in again)
+            for i, result in zip(again, pool.map(lambda i: stream_status(targets[i][1]), again)):
+                results[i] = result
+            recovered = sum(results[i][0] != "unreachable" for i in again)
             print(f"  {recovered} answered the second time.")
-    results = ["dead" if status == "unreachable" else status for status in results]
 
     kept = []
-    counts = {"ok": 0, "restricted": 0, "dead": 0}
-    for (extinf, url), status in zip(targets, results):
+    counts = Counter()
+    for (extinf, listed), (status, url) in zip(targets, results):
+        status = "dead" if status == "unreachable" else status
         counts[status] += 1
         if status == "dead":
             continue
+        counts["moved"] += url != listed
         if status == "restricted" and 'tvg-geo="' not in extinf:
             # kept deliberately: this build could not watch it, but the
             # visitor may well be in the country that can
@@ -414,7 +531,11 @@ def validate(entries):
     total = max(len(targets), 1)
     print(f"Playable here: {counts['ok']} ({counts['ok']/total*100:.1f}%)  "
           f"kept as geo-restricted: {counts['restricted']}  "
-          f"dropped as dead: {counts['dead']}")
+          f"dropped as dead: {counts['dead']}  "
+          f"published past a jump without CORS: {counts['moved']}")
+    STATS.update(checked=len(targets), playable=counts["ok"],
+                 restricted=counts["restricted"], dead=counts["dead"],
+                 moved=counts["moved"], retried=len(again), recovered=recovered)
     return kept
 
 
@@ -427,7 +548,11 @@ def channel_name(extinf):
     return bare.split(",", 1)[1].strip() if "," in bare else ""
 
 
-def dedupe(entries):
+def tvg_id(extinf):
+    return (re.search(r'tvg-id="([^"]*)"', extinf) or [None, ""])[1]
+
+
+def dedupe(entries, per_country=frozenset()):
     """One row per channel.
 
     The same channel arrives from several sources under names that differ only
@@ -436,6 +561,10 @@ def dedupe(entries):
     the decoration, then keep the highest resolution of each.
 
     Run this *after* validation, so a working 720p beats a dead 1080p.
+
+    Ids in per_country come from a service that runs one line-up per country,
+    and there "Rakuten Action Movies" in Germany and in the UK are two channels
+    in two languages. Those are only folded within the same country.
     """
     best = {}       # key -> (position, extinf, url, resolution)
     unnamed = []    # nothing to compare on; keep every one, untouched
@@ -446,6 +575,8 @@ def dedupe(entries):
         if not key:
             unnamed.append((position, extinf, url))
             continue
+        if tvg_id(extinf) in per_country:
+            key += "|" + (re.search(r'tvg-country="([^"]*)"', extinf) or [None, ""])[1]
         res = int((re.search(r'\((\d{3,4})[pi]\)', name) or [None, 0])[1])
         if key not in best or res > best[key][3]:
             # keep the first sighting's position, so the order stays stable
@@ -476,7 +607,7 @@ def kodi_ready(entries):
 def write(path, entries, options=None, header="#EXTM3U"):
     """Options go between #EXTINF and the url, where VLC and Kodi look for
     them. playlist.m3u8 is written without: its readers take the line after
-    #EXTINF as the url."""
+    #EXTINF as the url. Returns the channel count per group."""
     options = options or {}
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"{header}\n")
@@ -484,39 +615,91 @@ def write(path, entries, options=None, header="#EXTM3U"):
             for opt in options.get(url, []):
                 extinf = f"{extinf}\n{opt}"
             f.write(f"{extinf}\n{url}\n")
-    groups = len({(re.search(r'group-title="([^"]*)"', e) or [None, ""])[1]
-                  for e, _ in entries})
-    print(f"Wrote {path}: {len(entries)} channels in {groups} groups.")
+    groups = Counter((re.search(r'group-title="([^"]*)"', e) or [None, ""])[1]
+                     for e, _ in entries)
+    print(f"Wrote {path}: {len(entries)} channels in {len(groups)} groups.")
+    return groups
+
+
+def read_urls(path):
+    """The stream urls of a playlist we published before, if there is one."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {line.strip() for line in f if line.startswith("http")}
+    except OSError:
+        return set()
+
+
+def summarise(previous, playable, groups, everything):
+    """A short report on the run's page, so nobody has to read the log."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    now = {url for _, url in playable}
+    countries = Counter(c for e, _ in playable
+                        for c in (re.search(r'tvg-country="([^"]*)"', e) or [None, ""])[1].split(";")
+                        if c)
+    rows = [
+        ("Merged from sources", STATS["merged"]),
+        ("Sources that failed to load", STATS["sources failed"]),
+        ("In `playlist-all.m3u8` and `playlist-kodi.m3u8`", everything),
+        ("Checked", STATS["checked"]),
+        ("Playable in a browser", STATS["playable"]),
+        ("Kept as geo-restricted", STATS["restricted"]),
+        ("Dropped as dead", STATS["dead"]),
+        ("Published past a jump without CORS", STATS["moved"]),
+        ("Retried after no answer", STATS["retried"]),
+        ("…and answered the second time", STATS["recovered"]),
+        (f"Published in `{PUBLISHED}`", len(playable)),
+        ("Countries", len(countries)),
+        ("New since the last build", len(now - previous) if previous else "–"),
+        ("Gone since the last build", len(previous - now) if previous else "–"),
+    ]
+    lines = ["### Playlist build", "", "| | |", "|---|---:|"]
+    lines += [f"| {k} | {v:,} |" if isinstance(v, int) else f"| {k} | {v} |" for k, v in rows]
+    lines += ["", "| Genre | Channels |", "|---|---:|"]
+    lines += [f"| {g} | {n:,} |" for g, n in groups.most_common()]
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def main():
+    previous = read_urls(PUBLISHED)
     meta, lang, area, nsfw, countries, country_region = load_metadata()
-    entries, options = merge(SOURCES, meta, lang, area, nsfw, countries, country_region)
+    entries, options, per_country = merge(SOURCES, meta, lang, area, nsfw,
+                                          countries, country_region)
     if not entries:
         print("ERROR: All sources failed.", file=sys.stderr)
         sys.exit(1)
+    STATS["merged"] = len(entries)
 
-    everything = dedupe(entries)
+    everything = dedupe(entries, per_country)
     write("playlist-all.m3u8", everything, options)
     write("playlist-kodi.m3u8", kodi_ready(everything), options,
           header=f'#EXTM3U x-tvg-url="{KODI_EPG}"')
 
     if not VALIDATE:
         print("VALIDATE=0 — publishing the merge unchecked.")
-        write("playlist.m3u8", dedupe(entries))
+        write(PUBLISHED, dedupe(entries, per_country))
         return
 
     # Validate everything *before* deduplicating, so that when a channel comes
     # in several variants the survivor is the best one that actually works,
     # not the highest number that happens to be dead.
-    playable = dedupe(validate(entries))
+    playable = dedupe(validate(entries), per_country)
     if not playable:
         # Never publish an empty playlist over a good one: a network problem
         # here would otherwise wipe the list every embedder points at.
-        print("ERROR: nothing passed validation; leaving playlist.m3u8 alone.",
+        print(f"ERROR: nothing passed validation; leaving {PUBLISHED} alone.",
               file=sys.stderr)
         sys.exit(1)
-    write("playlist.m3u8", playable)
+    if previous and not LIMIT and len(playable) < len(previous) * MIN_KEPT:
+        # The same for a partial outage. A real collapse that size would be
+        # worth a human looking at it anyway; MIN_KEPT=0 lets it through.
+        print(f"ERROR: only {len(playable)} channels passed against "
+              f"{len(previous)} last time; leaving {PUBLISHED} alone.", file=sys.stderr)
+        sys.exit(1)
+    summarise(previous, playable, write(PUBLISHED, playable), len(everything))
 
 
 if __name__ == "__main__":
