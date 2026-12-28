@@ -78,13 +78,25 @@ jobs:
           # The build takes minutes, so a commit can land while it runs. A
           # bare push then loses the whole playlist to a non-fast-forward,
           # which is exactly how the geo-restriction fix got thrown away.
+          # A rebase is no answer either: when that commit is another run's
+          # playlist, the two lists conflict line by line. The lists are
+          # built, not edited, so this run's lists simply go on top of
+          # whatever main is now, and everything else on main stays as it is.
           for attempt in 1 2 3; do
             if git push; then
               echo "Committed \`$(git rev-parse --short HEAD)\` on attempt $attempt." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            echo "Push rejected, rebasing onto origin/main and retrying."
-            git pull --rebase --autostash origin main
+            echo "Push rejected: main moved during the build. Putting this run's playlists on top of it."
+            built=$(git rev-parse HEAD)
+            git fetch origin main
+            git reset --hard FETCH_HEAD
+            git checkout "$built" -- playlist.m3u8 playlist-all.m3u8 playlist-kodi.m3u8
+            if git diff --cached --quiet; then
+              echo "main already has these playlists." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git commit -m "chore: refresh playlist [skip ci]"
           done
 
           echo "Could not push after 3 attempts." >&2
