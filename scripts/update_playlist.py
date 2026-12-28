@@ -57,6 +57,15 @@ SOURCES = [
     ("i.mjh.nz/nz", "https://i.mjh.nz/nz/raw-tv.m3u8"),                 # 35 / 68 %, New Zealand
     ("german-tv-m3u", "https://raw.githubusercontent.com/josxha/german-tv-m3u/main/german-tv.m3u"),   # 30 / 43 %
     ("OpenIPTVItaly", "https://raw.githubusercontent.com/xN1ckuz/OpenIPTVItaly/main/OpenIPTVItaly.m3u"),  # 83 / 50 %
+    # Added 2026-12-28 from the November branch of the old repo. Pluto never
+    # passes the browser check (its CORS is pinned to pluto.tv) and Tubi is
+    # US-only, so these mostly widen the app lists; Pluto has ~290 Danish.
+    ("Plex", FAST + "plex_all.m3u"),                                    # 2,877, 20+ countries
+    ("Pluto TV", FAST + "plutotv_all.m3u"),                             # 3,171, 20+ countries
+    ("Tubi", FAST + "tubi_all.m3u"),                                    # 177, US
+    # Not curated: only entries on a host that could be the broadcaster's
+    # are taken, see from_broadcaster(). TRT, daioncdn and ercdn pass.
+    ("hayatiptv/iptv", "https://raw.githubusercontent.com/hayatiptv/iptv/master/index.m3u"),  # 453, Turkey
     # Kept in this repo: channels the lists above miss, chosen by hand. They
     # carry their own attributes and face the same checks as everything else.
     ("extra/albanian", "extra/albanian.m3u8"),
@@ -65,11 +74,26 @@ SOURCES = [
 # Sources whose entries carry no id iptv-org knows, and no country either, so
 # nothing would place them. The whole source is one country's.
 SOURCE_COUNTRY = {"Roku Channel": "US", "i.mjh.nz/au": "AU", "i.mjh.nz/nz": "NZ",
-                  "german-tv-m3u": "DE", "OpenIPTVItaly": "IT"}
+                  "german-tv-m3u": "DE", "OpenIPTVItaly": "IT", "Tubi": "US",
+                  "hayatiptv/iptv": "TR"}
 
 # Sources that file every channel under its country ("United Kingdom"). That
 # group is the only place they say where a channel belongs.
-GROUP_IS_COUNTRY = {"Samsung TV Plus"}
+GROUP_IS_COUNTRY = {"Samsung TV Plus", "Plex", "Pluto TV"}
+
+# Sources that are not curated the way iptv-org and Free-TV are. They mix
+# broadcasters' own streams with restreams of other people's channels, so an
+# entry is only taken when its stream lives on a host that could plausibly be
+# the broadcaster's: no bare IP addresses, no CORS proxies, no restream
+# services, no paid platforms.
+UNVETTED = {"hayatiptv/iptv"}
+RESTREAM_HOSTS = (
+    "tvsms.club", "onrender.com", "corsproxy.org", "ayakkabiparti.lol",
+    "iptv2022.com", "baskentaudiovideo.xyz", "blutv.com", "kekikakademi.org",
+    "rtmp.org", "tv4.live", "tvxclnt.com", "ipfox.org", "yilmaztv.com",
+    "ath.cx", "obsfullhd.tv", "mdstream.net", "cakal.click", "etvserver.com",
+    "raw.githubusercontent.com",
+)
 
 # For channels iptv-org doesn't know: the genre is read from the source's own
 # group and the channel's name. First match wins, so the narrow words come
@@ -321,6 +345,14 @@ def place(extinf, source, code_of):
     return extinf
 
 
+def from_broadcaster(url):
+    """False for a stream an unvetted source can't be trusted to carry."""
+    host = (urlparse(url).hostname or "").lower()
+    if not host or re.fullmatch(r"[\d.]+|[0-9a-f:]+", host):
+        return False
+    return not any(host == h or host.endswith("." + h) for h in RESTREAM_HOSTS)
+
+
 def merge(sources, meta, lang, area, nsfw, countries, country_region):
     """Returns (entries, options, per_country): (#EXTINF, url) pairs, url ->
     option lines, and the ids dedupe() must keep apart by country.
@@ -353,6 +385,8 @@ def merge(sources, meta, lang, area, nsfw, countries, country_region):
             url_line = lines[j].strip() if j < len(lines) else ""
             # "://" also turns away placeholders like "[NO PUBLIC STREAM]"
             if "://" not in url_line or url_line.startswith("#") or url_line in seen:
+                continue
+            if name in UNVETTED and not from_broadcaster(url_line):
                 continue
             entries.append((enrich(place(line, name, code_of), meta, lang, area, nsfw,
                                    countries, country_region), url_line))
