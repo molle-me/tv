@@ -83,8 +83,11 @@ jobs:
               echo "Committed \`$(git rev-parse --short HEAD)\` on attempt $attempt." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
+            # Another build may have pushed its own playlists meanwhile, and the
+            # two always conflict. This build is the newer one, so its
+            # playlists win ("theirs" is the commit being replayed in a rebase).
             echo "Push rejected, rebasing onto origin/main and retrying."
-            git pull --rebase --autostash origin main
+            git pull --rebase -X theirs --autostash origin main
           done
 
           echo "Could not push after 3 attempts." >&2
