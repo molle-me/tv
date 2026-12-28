@@ -152,9 +152,13 @@ each rule is a real failure that used to reach visitors:
    would be stale long before the next build. The app lists keep the
    original address, which native players follow without a fuss.
 
-**One failure is not a verdict.** A timeout, a reset or a `5xx` gets a second
-attempt twenty seconds after the first pass; only a stream that fails both is
-dropped. A `404` is an answer and is not retried.
+**One failure is not a verdict.** A channel that was in the last
+`playlist.m3u8` and now times out, resets or answers `408`, `425`, `429` or a
+`5xx` gets a second attempt twenty seconds after the first pass, with a 15 s
+timeout instead of 8 s; only a stream that fails both is dropped. A `404` is an
+answer and is not retried. Neither is a stream that was not on the list last
+time: thousands of hosts in the sources are simply gone, and asking each of
+them twice would add minutes to every build.
 
 **Geo-restricted channels are kept, not dropped.** The build runs on a GitHub
 runner in the United States; your visitors are somewhere else. A stream that
@@ -224,7 +228,8 @@ python scripts/update_playlist.py
 | `VALIDATE_WORKERS` | `64` | parallel requests |
 | `VALIDATE_TIMEOUT` | `8` | seconds per stream |
 | `VALIDATE_LIMIT` | `0` | cap the number checked, for quick local runs |
-| `VALIDATE_RETRY_PAUSE` | `20` | seconds before unreachable streams get their second try |
+| `VALIDATE_RETRY_PAUSE` | `20` | seconds before unreachable streams from the last list get their second try |
+| `VALIDATE_RETRY_TIMEOUT` | `15` | seconds per stream on that second try |
 | `MIN_KEPT` | `0.6` | refuse to publish below this share of the last tested list; `0` turns it off |
 
 A full validated build takes a while — it opens one request per stream.
