@@ -112,8 +112,19 @@ class StreamStatus(unittest.TestCase):
         self.assertEqual(self.status({A: Fake(clip, history=[Fake(A, 302)])})[0], "restricted")
 
     def test_busy_server_is_unreachable(self):
-        for code in (429, 500, 503):
+        for code in (408, 425, 429, 500, 503):
             self.assertEqual(self.status({A: Fake(A, status=code)})[0], "unreachable")
+
+    def test_the_retry_timeout_reaches_every_request(self):
+        timeouts = []
+
+        def get(url, **kw):
+            timeouts.append(kw["timeout"])
+            return Fake(A, body=MEDIA) if url == A else Fake(SEG, 206)
+        with mock.patch.object(up.requests, "get", get):
+            up.stream_status(A, timeout=15)
+            up.stream_status(A)
+        self.assertEqual(timeouts, [15, 15, up.TIMEOUT, up.TIMEOUT])
 
     def test_missing_stream_is_dead(self):
         self.assertEqual(self.status({})[0], "dead")
@@ -295,6 +306,9 @@ class Kodi(unittest.TestCase):
 
 class Validate(unittest.TestCase):
 
+    def setUp(self):
+        up.STATS.clear()   # validate() adds to it; each test counts its own run
+
     def test_retries_marks_and_moves(self):
         entries = [row("Ok", url="https://a/1"), row("Busy", url="https://a/2"),
                    row("Locked", url="https://a/3"), row("Gone", url="https://a/4"),
@@ -304,12 +318,52 @@ class Validate(unittest.TestCase):
                    "https://a/3": [("restricted", "https://a/3")],
                    "https://a/4": [("unreachable", "https://a/4"), ("unreachable", "https://a/4")],
                    "https://jmp/5": [("ok", "https://cdn/5")]}
+        seen = {"https://a/2", "https://a/4"}
         with mock.patch.object(up, "RETRY_PAUSE", 0), \
-                mock.patch.object(up, "stream_status", lambda u: answers[u].pop(0)):
-            kept = up.validate(entries)
+                mock.patch.object(up, "stream_status", lambda u, **kw: answers[u].pop(0)):
+            kept = up.validate(entries, seen)
         self.assertEqual([u for _, u in kept], ["https://a/1", "https://a/2", "https://a/3", "https://cdn/5"])
         self.assertIn('tvg-geo="restricted"', kept[2][0])
         self.assertEqual((up.STATS["recovered"], up.STATS["dead"], up.STATS["moved"]), (1, 1, 1))
+
+    def second_pass(self, entries, seen):
+        asked = []
+
+        def answer(url, timeout=None):
+            asked.append((url, timeout))
+            return "unreachable", url
+        with mock.patch.object(up, "RETRY_PAUSE", 0), \
+                mock.patch.object(up, "stream_status", answer):
+            up.validate(entries, seen)
+        return [a for a in asked[len(entries):]]
+
+    def test_only_channels_from_the_last_list_are_retried(self):
+        entries = [row("Was", url="https://a/1"), row("Never", url="https://a/2")]
+        self.assertEqual(self.second_pass(entries, {"https://a/1"}),
+                         [("https://a/1", up.RETRY_TIMEOUT)])
+
+    def test_no_second_pass_without_a_last_list(self):
+        entries = [row("A", url="https://a/1"), row("B", url="https://a/2")]
+        self.assertEqual(self.second_pass(entries, set()), [])
+
+    def test_a_channel_published_past_a_jump_is_known_by_its_id(self):
+        # the playlist holds the stream's own address, not the jump's
+        entries = [row("Jumped", tvg_id="Ch.us", url="https://jmp/1")]
+        self.assertEqual(self.second_pass(entries, {"https://cdn/1", "Ch.us"}),
+                         [("https://jmp/1", up.RETRY_TIMEOUT)])
+
+    def test_an_empty_id_matches_nothing(self):
+        entries = [row("NoId", url="https://a/1")]
+        self.assertEqual(self.second_pass(entries, {"https://a/9"}), [])
+
+    def test_ids_are_read_from_the_last_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "p.m3u8")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('#EXTM3U\n#EXTINF:-1 tvg-id="DR1.dk",DR1\nhttps://a/1\n'
+                        '#EXTINF:-1 tvg-id="",X\nhttps://a/2\n')
+            self.assertEqual(up.read_ids(path), {"DR1.dk"})
+        self.assertEqual(up.read_ids(os.path.join(tmp, "gone.m3u8")), set())
 
 
 class Publishing(unittest.TestCase):

@@ -146,9 +146,15 @@ VALIDATE = os.environ.get("VALIDATE", "1") != "0"
 WORKERS = int(os.environ.get("VALIDATE_WORKERS", "64"))
 TIMEOUT = float(os.environ.get("VALIDATE_TIMEOUT", "8"))
 LIMIT = int(os.environ.get("VALIDATE_LIMIT", "0"))  # 0 = no limit; for local runs
-# a stream that could not be reached gets one more go this long after the
-# first pass — long enough for a CDN hiccup to pass, short enough not to matter
+# A channel from the last published list that could not be reached gets one
+# more go this long after the first pass, long enough for a CDN hiccup to
+# pass, and with more patience. Only those: thousands of hosts in the sources
+# are simply gone, and asking each of them twice would add minutes to every
+# build for no channel at all.
 RETRY_PAUSE = float(os.environ.get("VALIDATE_RETRY_PAUSE", "20"))
+RETRY_TIMEOUT = float(os.environ.get("VALIDATE_RETRY_TIMEOUT", "15"))
+# answers that say "not now" rather than "no": a retry may get another one
+SOFT_STATUS = {408, 425, 429}
 # Refuse to publish a tested list that shrank below this share of the last
 # one. A runner whose network has a bad few minutes fails half the streams at
 # once, and that must not reach everyone who embeds the list. 0 turns it off.
@@ -399,7 +405,7 @@ def merge(sources, meta, lang, area, nsfw, countries, country_region):
     return entries, options, per_country
 
 
-def stream_status(url):
+def stream_status(url, timeout=None):
     """("ok" | "restricted" | "dead", the address to publish), from where this
     build happens to run.
 
@@ -420,8 +426,9 @@ def stream_status(url):
     follows the playlist one level down, the way the player will.
 
     A fourth answer, "unreachable", means the request itself failed: timeout,
-    reset, 5xx. That says more about the moment than about the stream, so
-    validate() gives those a second chance before calling them dead.
+    reset, 408/425/429, 5xx. That says more about the moment than about the
+    stream, so validate() gives those that were published last time a second
+    chance, with the longer timeout, before calling them dead.
 
     The address to publish is usually the one listed. It differs when the
     listed one only redirects, without CORS, to a stream that has it: see hop().
@@ -429,7 +436,7 @@ def stream_status(url):
     if not url.startswith("https://"):
         return "dead", url     # mixed content: nobody can play it in a browser
     try:
-        verdict, final_url, body = hop(url)
+        verdict, final_url, body = hop(url, timeout=timeout)
         publish = url
         if verdict == "redirect":
             # The listed address is a jump without CORS (jmp2.uk is the big
@@ -456,7 +463,8 @@ def stream_status(url):
             try:
                 # a segment is fetched for a kilobyte, not in full
                 verdict, _, child_body = hop(urljoin(final_url, child),
-                                             None if is_master else {"Range": "bytes=0-1023"})
+                                             None if is_master else {"Range": "bytes=0-1023"},
+                                             timeout)
             except requests.RequestException:
                 verdict = "unreachable"
             if verdict == "redirect":
@@ -479,7 +487,7 @@ def cors_ok(resp):
     return resp.headers.get("Access-Control-Allow-Origin") in ("*", PROBE_ORIGIN)
 
 
-def hop(url, extra_headers=None):
+def hop(url, extra_headers=None, timeout=None):
     """One request, judged as hls.js on someone else's page would see it.
 
     Returns (verdict, final url, start of the body). Network failures are
@@ -491,12 +499,12 @@ def hop(url, extra_headers=None):
     address does not.
     """
     headers = {"User-Agent": UA, "Origin": PROBE_ORIGIN, **(extra_headers or {})}
-    with requests.get(url, timeout=TIMEOUT, stream=True, headers=headers) as resp:
+    with requests.get(url, timeout=timeout or TIMEOUT, stream=True, headers=headers) as resp:
         if any(decoy in resp.url for decoy in GEOBLOCK_DECOYS):
             return "restricted", resp.url, ""
         if resp.status_code in (401, 403, 451):
             return "restricted", resp.url, ""
-        if resp.status_code == 429 or resp.status_code >= 500:
+        if resp.status_code in SOFT_STATUS or resp.status_code >= 500:
             return "unreachable", resp.url, ""
         if resp.status_code not in (200, 206):    # 206: a ranged segment
             return "dead", resp.url, ""
@@ -530,20 +538,30 @@ def next_hops(playlist):
     return uris[:3] if "#EXT-X-STREAM-INF" in playlist else uris[-1:]
 
 
-def validate(entries):
+def validate(entries, seen=frozenset()):
+    """Check every entry; return the ones a browser can play, or may in its
+    home country. `seen` holds the stream urls and tvg-ids published last
+    time: only those get a second try when they did not answer. The tvg-id
+    catches the channels published past a jump, whose listed address is not
+    the one in the playlist."""
     targets = entries[:LIMIT] if LIMIT else entries
     print(f"Validating {len(targets)} streams, {WORKERS} at a time ({TIMEOUT}s timeout)…")
     with ThreadPoolExecutor(WORKERS) as pool:
         results = list(pool.map(lambda e: stream_status(e[1]), targets))
         # One blip from a runner on the other side of the world should not cost
         # a channel twelve hours off the list. Only failures that might be
-        # passing get the second go; a 404 is an answer, not a blip.
-        again = [i for i, (status, _) in enumerate(results) if status == "unreachable"]
+        # passing get the second go (a 404 is an answer, not a blip), and only
+        # for channels that were on the list: a host that never answers is
+        # not worth a second wait.
+        again = [i for i, (status, _) in enumerate(results) if status == "unreachable"
+                 and (targets[i][1] in seen or (tvg_id(targets[i][0]) or None) in seen)]
         recovered = 0
         if again:
-            print(f"Retrying {len(again)} unreachable streams in {RETRY_PAUSE:.0f}s…")
+            print(f"Retrying {len(again)} unreachable streams from the last list "
+                  f"in {RETRY_PAUSE:.0f}s ({RETRY_TIMEOUT}s timeout)…")
             time.sleep(RETRY_PAUSE)
-            for i, result in zip(again, pool.map(lambda i: stream_status(targets[i][1]), again)):
+            for i, result in zip(again, pool.map(
+                    lambda i: stream_status(targets[i][1], timeout=RETRY_TIMEOUT), again)):
                 results[i] = result
             recovered = sum(results[i][0] != "unreachable" for i in again)
             print(f"  {recovered} answered the second time.")
@@ -664,6 +682,15 @@ def read_urls(path):
         return set()
 
 
+def read_ids(path):
+    """The tvg-ids of a playlist we published before, if there is one."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {tvg_id(line) for line in f if line.startswith("#EXTINF")} - {""}
+    except OSError:
+        return set()
+
+
 def summarise(previous, playable, groups, everything):
     """A short report on the run's page, so nobody has to read the log."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -699,6 +726,7 @@ def summarise(previous, playable, groups, everything):
 
 def main():
     previous = read_urls(PUBLISHED)
+    seen = previous | read_ids(PUBLISHED)   # what earns a second try
     meta, lang, area, nsfw, countries, country_region = load_metadata()
     entries, options, per_country = merge(SOURCES, meta, lang, area, nsfw,
                                           countries, country_region)
@@ -720,7 +748,7 @@ def main():
     # Validate everything *before* deduplicating, so that when a channel comes
     # in several variants the survivor is the best one that actually works,
     # not the highest number that happens to be dead.
-    playable = dedupe(validate(entries), per_country)
+    playable = dedupe(validate(entries, seen), per_country)
     if not playable:
         # Never publish an empty playlist over a good one: a network problem
         # here would otherwise wipe the list every embedder points at.
